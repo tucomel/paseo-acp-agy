@@ -16,7 +16,7 @@ export function getDiskPackageVersion(): string {
   } catch {
     // ignore
   }
-  return "1.3.8";
+  return "1.3.9";
 }
 
 export const SEMVER_VERSION = getDiskPackageVersion();
@@ -163,7 +163,7 @@ export function formatDiagnosticVersion(): string {
     `  • CLI Backend: ${meta.agyBinaryPath} (v${meta.agyVersion})`,
     `  • Runtime: Node.js ${meta.nodeVersion} (${meta.platform} ${meta.arch})`,
     `  • Features: Token Tracking, Context Meter, Quota Windows, Model Pricing, Slash Commands (/help, /resume, /usage)`,
-    `  • Supported Models: 8 (gemini-4-argon, gemini-3.8-flash, gemini-3.7-flash, gemini-3.6-flash, gemini-3.1-pro, claude-sonnet-4-6, claude-opus-4-6-thinking, gpt-oss-120b)`,
+    `  • Supported Models: 8 (gemini-4-neon, gemini-4-carbon, gemini-4-hydrogen, gemini-pro-orchestrator-neon, gemini-pro-orchestrator, gemini-pro-orchestrator-argon, claude-opus-5-5, claude-sonnet-5-5)`,
     `  • Session Isolation: persistent agy subprocess per Paseo session`,
   ];
 

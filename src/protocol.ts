@@ -473,6 +473,12 @@ export interface ModelPricing {
 }
 
 export const MODEL_PRICING: Record<string, ModelPricing> = {
+  "gemini-4-neon": { inputCostPerM: 1.25, outputCostPerM: 5.00, cachedInputCostPerM: 0.3125 },
+  "gemini-4-carbon": { inputCostPerM: 0.15, outputCostPerM: 0.60, cachedInputCostPerM: 0.0375 },
+  "gemini-4-hydrogen": { inputCostPerM: 0.50, outputCostPerM: 2.00, cachedInputCostPerM: 0.125 },
+  "gemini-pro-orchestrator-neon": { inputCostPerM: 1.25, outputCostPerM: 5.00, cachedInputCostPerM: 0.3125 },
+  "gemini-pro-orchestrator": { inputCostPerM: 0.50, outputCostPerM: 2.00, cachedInputCostPerM: 0.125 },
+  "gemini-pro-orchestrator-argon": { inputCostPerM: 1.25, outputCostPerM: 5.00, cachedInputCostPerM: 0.3125 },
   "gemini-4-argon": { inputCostPerM: 1.25, outputCostPerM: 5.00, cachedInputCostPerM: 0.3125 },
   "gemini-3.8-flash": { inputCostPerM: 0.10, outputCostPerM: 0.40, cachedInputCostPerM: 0.025 },
   "gemini-3.7-flash": { inputCostPerM: 0.10, outputCostPerM: 0.40, cachedInputCostPerM: 0.025 },
@@ -486,6 +492,12 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
 };
 
 export const MODEL_CONTEXT_WINDOWS: Record<string, number> = {
+  "gemini-4-neon": 1_048_576,
+  "gemini-4-carbon": 1_048_576,
+  "gemini-4-hydrogen": 1_048_576,
+  "gemini-pro-orchestrator-neon": 1_048_576,
+  "gemini-pro-orchestrator": 1_048_576,
+  "gemini-pro-orchestrator-argon": 1_048_576,
   "gemini-4-argon": 1_048_576,
   "gemini-3.8-flash": 1_048_576,
   "gemini-3.7-flash": 1_048_576,
@@ -498,12 +510,20 @@ export const MODEL_CONTEXT_WINDOWS: Record<string, number> = {
   "gpt-oss-120b": 128_000,
 };
 
+function stripEffortSuffix(modelId: string): string {
+  return modelId.replace(/^antigravity\//i, "").replace(/-(xhigh|max|high|medium|low)$/i, "");
+}
+
 export function getModelContextWindow(modelId?: string): number {
   if (!modelId) return 1_048_576;
-  if (MODEL_CONTEXT_WINDOWS[modelId]) return MODEL_CONTEXT_WINDOWS[modelId];
+  const clean = stripEffortSuffix(modelId);
+  if (MODEL_CONTEXT_WINDOWS[clean]) return MODEL_CONTEXT_WINDOWS[clean];
 
-  const lower = modelId.toLowerCase();
-  if (lower.includes("argon")) return 1_048_576;
+  const lower = clean.toLowerCase();
+  if (lower.includes("neon") || lower.includes("carbon") || lower.includes("hydrogen") || lower.includes("argon")) {
+    return 1_048_576;
+  }
+  if (lower.includes("orchestrator")) return 1_048_576;
   if (lower.includes("pro")) return 2_097_152;
   if (lower.includes("claude")) return 200_000;
   if (lower.includes("gpt")) return 128_000;
@@ -514,12 +534,17 @@ export function getModelContextWindow(modelId?: string): number {
 
 export function getModelPricing(modelId?: string): ModelPricing | null {
   if (!modelId) return null;
-  if (MODEL_PRICING[modelId]) return MODEL_PRICING[modelId];
+  const clean = stripEffortSuffix(modelId);
+  if (MODEL_PRICING[clean]) return MODEL_PRICING[clean];
 
-  const lower = modelId.toLowerCase();
+  const lower = clean.toLowerCase();
+  if (lower.includes("neon")) return MODEL_PRICING["gemini-4-neon"];
+  if (lower.includes("carbon")) return MODEL_PRICING["gemini-4-carbon"];
+  if (lower.includes("hydrogen")) return MODEL_PRICING["gemini-4-hydrogen"];
   if (lower.includes("argon")) return MODEL_PRICING["gemini-4-argon"];
-  if (lower.includes("opus")) return MODEL_PRICING["claude-opus-4-6-thinking"];
-  if (lower.includes("claude") || lower.includes("sonnet")) return MODEL_PRICING["claude-sonnet-4-6"];
+  if (lower.includes("orchestrator")) return MODEL_PRICING["gemini-pro-orchestrator"];
+  if (lower.includes("opus")) return MODEL_PRICING["claude-opus-5-5"];
+  if (lower.includes("claude") || lower.includes("sonnet")) return MODEL_PRICING["claude-sonnet-5-5"];
   if (lower.includes("pro")) return MODEL_PRICING["gemini-3.1-pro"];
   if (lower.includes("flash")) return MODEL_PRICING["gemini-3.8-flash"];
   if (lower.includes("gpt-oss")) return MODEL_PRICING["gpt-oss-120b"];
@@ -530,7 +555,7 @@ export function getModelPricing(modelId?: string): ModelPricing | null {
 // Keep costs at full JavaScript floating-point precision. Rounding happens
 // only when values are serialized for the UI so micro-costs accumulate.
 export function calculateUsageCostUsd(
-  modelId: string = "gemini-3.8-flash",
+  modelId: string = "gemini-4-neon",
   inputTokens: number = 0,
   outputTokens: number = 0,
   cachedInputTokens: number = 0
@@ -784,30 +809,79 @@ export async function fetchAntigravityUsage(
   }
 }
 
+export const DEFAULT_MODEL = "gemini-4-neon";
+
 export const ALL_THINKING_LEVELS: Record<string, { name: string; description: string }> = {
   low: { name: "Low", description: "Fast response with minimal reasoning latency" },
   medium: { name: "Medium", description: "Balanced reasoning effort and speed" },
   high: { name: "High", description: "Deep reasoning effort for complex tasks" },
+  xhigh: { name: "XHigh", description: "Extra-high reasoning effort for the hardest tasks" },
+  max: { name: "Max", description: "Maximum reasoning effort" },
 };
 
 export const FALLBACK_MODELS: ModelDefinition[] = [
-  { modelId: "gemini-4-argon", name: "Gemini 4 Argon", description: "Google Gemini 4 Argon", supportedEfforts: ["high", "medium", "low"], contextWindowMaxTokens: 1_048_576 },
-  { modelId: "gemini-3.8-flash", name: "Gemini 3.8 Flash", description: "Google Gemini 3.8 Flash", supportedEfforts: ["high", "medium", "low"], contextWindowMaxTokens: 1_048_576 },
-  { modelId: "gemini-3.7-flash", name: "Gemini 3.7 Flash", description: "Google Gemini 3.7 Flash", supportedEfforts: ["high", "medium", "low"], contextWindowMaxTokens: 1_048_576 },
-  { modelId: "gemini-3.6-flash", name: "Gemini 3.6 Flash", description: "Google Gemini 3.6 Flash", supportedEfforts: ["high", "medium", "low"], contextWindowMaxTokens: 1_048_576 },
-  { modelId: "gemini-3.1-pro", name: "Gemini 3.1 Pro", description: "Google Gemini 3.1 Pro", supportedEfforts: ["high", "low"], contextWindowMaxTokens: 2_097_152 },
-  { modelId: "claude-opus-5-5", name: "Claude Opus 5.5 (Thinking)", description: "Anthropic Claude Opus 5.5 (Thinking)", supportedEfforts: ["high", "medium", "low"], contextWindowMaxTokens: 200_000 },
-  { modelId: "claude-sonnet-5-5", name: "Claude Sonnet 5.5 (Thinking)", description: "Anthropic Claude Sonnet 5.5 (Thinking)", supportedEfforts: ["high", "medium", "low"], contextWindowMaxTokens: 200_000 },
-  { modelId: "claude-sonnet-4-6", name: "Claude Sonnet 4.6 (Thinking)", description: "Anthropic Claude Sonnet 4.6 (Thinking)", supportedEfforts: [], contextWindowMaxTokens: 200_000 },
-  { modelId: "claude-opus-4-6-thinking", name: "Claude Opus 4.6 (Thinking)", description: "Anthropic Claude Opus 4.6 (Thinking)", supportedEfforts: [], contextWindowMaxTokens: 200_000 },
-  { modelId: "gpt-oss-120b", name: "GPT-OSS 120B", description: "GPT-OSS 120B (Medium)", supportedEfforts: ["medium"], contextWindowMaxTokens: 128_000 },
+  { modelId: "gemini-4-neon", name: "Gemini 4 Neon", description: "Google Gemini 4 Neon", supportedEfforts: ["high", "xhigh", "medium", "low"], contextWindowMaxTokens: 1_048_576 },
+  { modelId: "gemini-4-carbon", name: "Gemini 4 Carbon", description: "Google Gemini 4 Carbon", supportedEfforts: ["high", "medium", "low"], contextWindowMaxTokens: 1_048_576 },
+  { modelId: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", description: "Google Gemini 4 Hydrogen", supportedEfforts: ["high", "xhigh", "medium", "low"], contextWindowMaxTokens: 1_048_576 },
+  { modelId: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)", description: "Orchestrator (Neon)", supportedEfforts: [], contextWindowMaxTokens: 1_048_576 },
+  { modelId: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)", description: "Orchestrator (Carbon)", supportedEfforts: [], contextWindowMaxTokens: 1_048_576 },
+  { modelId: "gemini-pro-orchestrator-argon", name: "Orchestrator (Argon)", description: "Orchestrator (Argon)", supportedEfforts: [], contextWindowMaxTokens: 1_048_576 },
+  { modelId: "claude-opus-5-5", name: "Claude Opus 5.5", description: "Anthropic Claude Opus 5.5", supportedEfforts: ["high", "medium", "low"], contextWindowMaxTokens: 200_000 },
+  { modelId: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", description: "Anthropic Claude Sonnet 5.5", supportedEfforts: ["high", "medium", "low"], contextWindowMaxTokens: 200_000 },
 ];
+
+export const RETIRED_MODEL_MIGRATIONS: Record<string, string[]> = {
+  "gemini-4-argon": ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon"],
+  "gemini-3.8-flash": ["gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"],
+  "gemini-3.7-flash": ["gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"],
+  "gemini-3.6-flash": ["gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"],
+  "gemini-3.1-pro": ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon"],
+  "claude-sonnet-4-6": ["claude-sonnet-5-5", "claude-opus-5-5", "gemini-4-neon"],
+  "claude-opus-4-6-thinking": ["claude-opus-5-5", "claude-sonnet-5-5", "gemini-4-neon"],
+  "gpt-oss-120b": ["gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"],
+};
+
+export function resolveCompatibleModel(
+  modelId: string,
+  availableModels: ModelDefinition[]
+): { model: ModelDefinition | null; migratedFrom?: string } {
+  const exact = availableModels.find((candidate) => candidate.modelId === modelId);
+  if (exact) {
+    return { model: exact };
+  }
+
+  const migrationTargets = RETIRED_MODEL_MIGRATIONS[modelId];
+  if (migrationTargets) {
+    for (const targetId of migrationTargets) {
+      const replacement = availableModels.find((candidate) => candidate.modelId === targetId);
+      if (replacement) {
+        return { model: replacement, migratedFrom: modelId };
+      }
+    }
+    if (availableModels.length > 0) {
+      return { model: availableModels[0], migratedFrom: modelId };
+    }
+  }
+
+  return { model: null };
+}
 
 let cachedModels: ModelDefinition[] | null = null;
 let cachedModelsBinaryPath: string | null = null;
 let lastModelFetch = 0;
 let inFlightModelFetch: Promise<ModelDefinition[]> | null = null;
 const MODEL_CACHE_TTL_MS = 60_000;
+
+export function getCachedAvailableModels(binaryPath: string = "agy"): ModelDefinition[] | null {
+  if (
+    cachedModels &&
+    cachedModelsBinaryPath === binaryPath &&
+    Date.now() - lastModelFetch < MODEL_CACHE_TTL_MS
+  ) {
+    return cachedModels;
+  }
+  return null;
+}
 
 export function parseAgyModelsOutput(rawOutput: string): ModelDefinition[] {
   const modelsMap = new Map<string, ModelDefinition>();
@@ -822,11 +896,11 @@ export function parseAgyModelsOutput(rawOutput: string): ModelDefinition[] {
     if (parts.length < 2) continue;
     const modelId = parts[0];
     const label = parts[1];
-    const effortMatch = modelId.match(/-(high|medium|low)$/);
-    const baseId = effortMatch ? modelId.replace(/-(high|medium|low)$/, "") : modelId;
+    const effortMatch = modelId.match(/-(xhigh|max|high|medium|low)$/);
+    const baseId = effortMatch ? modelId.replace(/-(xhigh|max|high|medium|low)$/, "") : modelId;
     const effort = effortMatch ? effortMatch[1] : undefined;
     const cleanLabel = effortMatch
-      ? label.replace(/\s*\((High|Medium|Low)\)$/i, "").trim()
+      ? label.replace(/\s*\((XHigh|Max|High|Medium|Low)\)$/i, "").trim()
       : label;
 
     if (!modelsMap.has(baseId)) {
@@ -871,20 +945,10 @@ export async function fetchAvailableModels(binaryPath: string = "agy", force = f
         windowsHide: true,
       });
       const parsed = parseAgyModelsOutput(stdout);
-      const mergedMap = new Map<string, ModelDefinition>();
-      for (const m of parsed) {
-        mergedMap.set(m.modelId, m);
-      }
-      for (const fallback of FALLBACK_MODELS) {
-        if (!mergedMap.has(fallback.modelId)) {
-          mergedMap.set(fallback.modelId, fallback);
-        }
-      }
-      const merged = Array.from(mergedMap.values());
-      cachedModels = merged;
+      cachedModels = parsed;
       cachedModelsBinaryPath = binaryPath;
       lastModelFetch = Date.now();
-      return merged;
+      return parsed;
     } catch (err) {
       logger.warn("Failed to fetch models from agy CLI, using fallback models", {
         error: (err as Error).message,

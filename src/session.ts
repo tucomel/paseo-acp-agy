@@ -4,7 +4,7 @@ import path from "node:path";
 import { AntigravityProcess } from "./antigravity-process.js";
 import { logger } from "./logger.js";
 import { resolvePermissionSettings } from "./permissions.js";
-import { calculateUsageCostUsd, getModelContextWindow, SessionInfo } from "./protocol.js";
+import { calculateUsageCostUsd, DEFAULT_MODEL, getModelContextWindow, SessionInfo } from "./protocol.js";
 import {
   normalizeCwdForComparison,
   PersistedSessionState,
@@ -58,7 +58,7 @@ export class Session {
     this.id = options.id || crypto.randomUUID();
     this.cwd = options.cwd || process.cwd();
     this.title = options.title;
-    this.model = options.model || "gemini-3.8-flash";
+    this.model = options.model || DEFAULT_MODEL;
     this.effort = options.effort || "high";
     this.mode = options.mode || "default";
     this.permission =
@@ -108,6 +108,14 @@ export class Session {
     this.process.on("init", () => this.persist());
     this.process.on("result", () => this.persist());
     this.process.on("conversation_healed", () => this.persist());
+    this.process.on("model_migrated", (ev: { model?: string; effort?: string }) => {
+      if (ev.model) this.model = ev.model;
+      if (ev.effort) this.effort = ev.effort;
+      if (!this.promptOperationActive) {
+        this.usage.contextWindowMaxTokens = getModelContextWindow(this.model);
+      }
+      this.persist();
+    });
     this.persist();
   }
 

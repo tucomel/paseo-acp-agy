@@ -10,6 +10,7 @@ import {
   AVAILABLE_MODES,
   AVAILABLE_PERMISSIONS,
   fetchAvailableModels,
+  getCachedAvailableModels,
   buildConfigOptionsForModel,
   buildConfigOptionsForSession,
   extractPromptText,
@@ -22,6 +23,8 @@ import {
   calculateUsageCostUsd,
   roundUsageCostUsd,
   getModelContextWindow,
+  getEffectiveEffortForModel,
+  resolveCompatibleModel,
   fetchAntigravityUsage,
   decodeMultiSelectString,
 } from "./protocol.js";
@@ -36,7 +39,7 @@ import { clearConversationQuotaErrors } from "./native-sessions.js";
 
 function splitModelAndEffort(modelInput?: string): { model?: string; effort?: string } {
   if (!modelInput) return {};
-  for (const effort of ["high", "medium", "low"] as const) {
+  for (const effort of ["xhigh", "max", "high", "medium", "low"] as const) {
     const suffix = `-${effort}`;
     if (modelInput.endsWith(suffix)) {
       return { model: modelInput.slice(0, -suffix.length), effort };
@@ -239,8 +242,47 @@ export class ACPServer extends EventEmitter {
     }
   }
 
-  private async sessionState(session: Session, forceModels = false) {
+  private applyCompatibleModelMigration(
+    session: Session,
+    availableModels: ModelDefinition[]
+  ): void {
+    const resolved = resolveCompatibleModel(session.model, availableModels);
+    if (resolved.model) {
+      if (resolved.migratedFrom) {
+        logger.warn("Migrating retired Antigravity model for session", {
+          sessionId: session.id,
+          fromModel: resolved.migratedFrom,
+          toModel: resolved.model.modelId,
+        });
+        session.setModel(resolved.model.modelId);
+      }
+      if (
+        resolved.model.supportedEfforts.length > 0 &&
+        !resolved.model.supportedEfforts.includes(session.effort)
+      ) {
+        const normalizedEffort = getEffectiveEffortForModel(
+          resolved.model.modelId,
+          session.effort,
+          availableModels
+        );
+        if (normalizedEffort && normalizedEffort !== session.effort) {
+          session.setEffort(normalizedEffort);
+        }
+      }
+    }
+  }
+
+  private async ensureSessionModelCompatible(
+    session: Session,
+    forceModels = false
+  ): Promise<ModelDefinition[]> {
     const availableModels = await fetchAvailableModels(this.binaryPath, forceModels);
+    this.applyCompatibleModelMigration(session, availableModels);
+    return availableModels;
+  }
+
+  private async sessionState(session: Session, forceModels = false) {
+    const availableModels = await this.ensureSessionModelCompatible(session, forceModels);
     return {
       sessionId: session.id,
       modes: {
@@ -268,9 +310,11 @@ export class ACPServer extends EventEmitter {
   private async validateModel(modelId: string): Promise<{
     models: ModelDefinition[];
     model: ModelDefinition | null;
+    migratedFrom?: string;
   }> {
     const models = await fetchAvailableModels(this.binaryPath);
-    return { models, model: models.find((candidate) => candidate.modelId === modelId) || null };
+    const resolved = resolveCompatibleModel(modelId, models);
+    return { models, model: resolved.model, migratedFrom: resolved.migratedFrom };
   }
 
   private turnUsagePayload(
@@ -395,8 +439,11 @@ export class ACPServer extends EventEmitter {
             // Re-publish usage across startup window so ACPAgent receives it after
             // awaiting newSession + applyConfiguredOverrides() + session.subscribe()
             this.scheduleUsagePublishBurst(session.id, [120, 450, 1200, 2800]);
-          } else if (!this.isRunning) {
-            await this.sessionManager.closeSession(session.id).catch(() => false);
+          } else {
+            await this.ensureSessionModelCompatible(session, true);
+            if (!this.isRunning) {
+              await this.sessionManager.closeSession(session.id).catch(() => false);
+            }
           }
           break;
         }
@@ -556,6 +603,7 @@ export class ACPServer extends EventEmitter {
               });
               created = true;
             }
+            await this.ensureSessionModelCompatible(session);
             await session.ensureReadyForResume();
             if (!this.isRunning) {
               if (created) await this.sessionManager.closeSession(sessionId).catch(() => false);
@@ -677,10 +725,7 @@ export class ACPServer extends EventEmitter {
             break;
           }
 
-          // Snapshot the model that will actually execute this turn. A model
-          // change received while the turn is running only applies after the
-          // Antigravity process restarts for the next turn.
-          const executingModel = session.model;
+          let executingModel = session.model;
 
           const versionCheck = checkDiskVersionMismatch();
           if (versionCheck.outdated) {
@@ -698,6 +743,13 @@ export class ACPServer extends EventEmitter {
           try {
             session.touch();
             const promptText = extractPromptText(params.prompt);
+            if (promptText && !promptText.trimStart().startsWith("/")) {
+              const cachedModels = getCachedAvailableModels(this.binaryPath);
+              if (cachedModels) {
+                this.applyCompatibleModelMigration(session, cachedModels);
+                executingModel = session.model;
+              }
+            }
             if (!session.title && promptText) {
               session.setTitle(promptText.slice(0, 80).replace(/\r?\n/g, " ").trim());
             }
@@ -1171,23 +1223,44 @@ export class ACPServer extends EventEmitter {
             break;
           }
 
-          const { models, model } = await this.validateModel(parsedModel.model);
+          const { models, model, migratedFrom } = await this.validateModel(parsedModel.model);
           if (!model) {
             if (!isNotification) this.sendError(id, -32602, `Unsupported model: ${parsedModel.model}`);
             break;
           }
+          if (migratedFrom) {
+            logger.warn("Migrating retired Antigravity model during session/set_model", {
+              sessionId,
+              fromModel: migratedFrom,
+              toModel: model.modelId,
+            });
+          }
           if (parsedModel.effort && !model.supportedEfforts.includes(parsedModel.effort)) {
-            if (!isNotification) {
-              this.sendError(
-                id,
-                -32602,
-                `Model ${model.modelId} does not support effort ${parsedModel.effort}`
-              );
+            if (!migratedFrom) {
+              if (!isNotification) {
+                this.sendError(
+                  id,
+                  -32602,
+                  `Model ${model.modelId} does not support effort ${parsedModel.effort}`
+                );
+              }
+              break;
             }
-            break;
           }
 
-          if (parsedModel.effort) session.setEffort(parsedModel.effort);
+          if (parsedModel.effort && model.supportedEfforts.includes(parsedModel.effort)) {
+            session.setEffort(parsedModel.effort);
+          } else if (
+            model.supportedEfforts.length > 0 &&
+            !model.supportedEfforts.includes(session.effort)
+          ) {
+            const fallbackEffort = getEffectiveEffortForModel(
+              model.modelId,
+              session.effort,
+              models
+            );
+            if (fallbackEffort) session.setEffort(fallbackEffort);
+          }
           session.setModel(model.modelId);
           const configOptions = buildConfigOptionsForSession({
             modelId: session.model,

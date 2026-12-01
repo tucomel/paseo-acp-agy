@@ -280,4 +280,67 @@ describe("Antigravity subprocess lifecycle", () => {
     );
     await adapter.close();
   });
+
+  it("preserves conversationId and recovers cleanly from invalid model/effort selection errors", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-acp-model-recover-"));
+    tempDirs.push(dir);
+    const fakeAgy = path.join(dir, "fake-agy.mjs");
+    fs.writeFileSync(
+      fakeAgy,
+      `#!/usr/bin/env node
+if (process.argv[2] === "models") {
+  console.log("gemini-4-neon-high\\tGemini 4 Neon (High)");
+  console.log("gemini-4-neon-medium\\tGemini 4 Neon (Medium)");
+  process.exit(0);
+}
+const modelIdx = process.argv.indexOf("--model");
+const model = modelIdx >= 0 ? process.argv[modelIdx + 1] : "";
+if (model === "gemini-4-argon") {
+  console.error('error: invalid model selection (--model "gemini-4-argon" --effort "medium"): --effort is not supported for model "gemini-4-argon"');
+  process.exit(1);
+}
+const convIdx = process.argv.indexOf("--conversation");
+const convId = convIdx >= 0 ? process.argv[convIdx + 1] : "new-conv";
+process.stdout.write(JSON.stringify({ event: "init", conversation_id: convId, init: { model } }) + "\\n");
+let buf = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  buf += chunk;
+  const lines = buf.split("\\n");
+  buf = lines.pop() || "";
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const msg = JSON.parse(line);
+    if (msg.event === "user") {
+      process.stdout.write(JSON.stringify({
+        event: "result",
+        result: { conversation_id: convId, status: "SUCCESS", response: "ok" }
+      }) + "\\n");
+    }
+  }
+});
+`
+    );
+    fs.chmodSync(fakeAgy, 0o755);
+
+    const adapter = new AntigravityProcess({
+      binaryPath: fakeAgy,
+      cwd: dir,
+      model: "gemini-4-argon",
+      effort: "medium",
+      conversationId: "preserve-conv-123",
+    });
+
+    let migratedTo: string | undefined;
+    adapter.on("model_migrated", (ev: { model?: string }) => {
+      migratedTo = ev.model;
+    });
+
+    const result = await adapter.sendPrompt("recover seamlessly");
+    expect(result.result?.status).toBe("SUCCESS");
+    expect(migratedTo).toBe("gemini-4-neon");
+    expect(adapter.currentModel).toBe("gemini-4-neon");
+    expect(adapter.currentConversationId).toBe("preserve-conv-123");
+    await adapter.close();
+  });
 });

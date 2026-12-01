@@ -10,7 +10,9 @@ import {
   AgyStepUpdateEvent,
   AgyResultEvent,
   AgyStreamInputUserMessage,
+  fetchAvailableModels,
   getEffectiveEffortForModel,
+  resolveCompatibleModel,
 } from "./protocol.js";
 import { buildAgyArgs, PermissionSettings, resolvePermissionSettings } from "./permissions.js";
 import { clearConversationQuotaErrors } from "./native-sessions.js";
@@ -259,6 +261,7 @@ export class AntigravityProcess extends EventEmitter {
   private env: NodeJS.ProcessEnv;
   private isClosed = false;
   private needsRestart = false;
+  private suppressEffort = false;
   private transitionPromise: Promise<void> | null = null;
   private currentTurnPromise: ActiveTurn | null = null;
   private recentStderrLines: string[] = [];
@@ -321,6 +324,7 @@ export class AntigravityProcess extends EventEmitter {
   setModel(model: string) {
     if (this.model !== model) {
       this.model = model;
+      this.suppressEffort = false;
       if (this.conversationId) {
         clearConversationQuotaErrors(this.conversationId);
       }
@@ -331,6 +335,7 @@ export class AntigravityProcess extends EventEmitter {
   setEffort(effort: string) {
     if (this.effort !== effort) {
       this.effort = effort;
+      this.suppressEffort = false;
       this.scheduleRestart();
     }
   }
@@ -486,7 +491,9 @@ export class AntigravityProcess extends EventEmitter {
 
     const extraArgs: string[] = [];
     if (this.model) extraArgs.push("--model", this.model);
-    const effectiveEffort = getEffectiveEffortForModel(this.model, this.effort);
+    const effectiveEffort = this.suppressEffort
+      ? undefined
+      : getEffectiveEffortForModel(this.model, this.effort);
     if (effectiveEffort) extraArgs.push("--effort", effectiveEffort);
     if (this.conversationId) {
       clearConversationQuotaErrors(this.conversationId);
@@ -712,10 +719,65 @@ export class AntigravityProcess extends EventEmitter {
     try {
       await this.ensureReadyInternal(expectedConversationId, timeoutMs, forTurn);
     } catch (err) {
-      if (allowAutoHeal && this.conversationId) {
+      const errMsg = (err as Error).message || "";
+      const isModelSelectionError =
+        /invalid model selection|model .* is not recognized|--effort is not supported|conflicts with --effort/i.test(
+          errMsg
+        );
+      if (isModelSelectionError) {
+        const failedChild = this.child;
+        if (failedChild) {
+          await this.terminateChild(failedChild).catch(() => {});
+        }
+        this.initialInfo = null;
+
+        const models = await fetchAvailableModels(this.binaryPath, true).catch(() => []);
+        const prevModel = this.model;
+        const resolved = this.model ? resolveCompatibleModel(this.model, models) : { model: null };
+        let recoveredConfig = false;
+
+        if (resolved.model && resolved.model.modelId !== this.model) {
+          this.model = resolved.model.modelId;
+          this.suppressEffort = false;
+          const nextEffort = getEffectiveEffortForModel(this.model, this.effort, models);
+          if (nextEffort) {
+            this.effort = nextEffort;
+          }
+          recoveredConfig = true;
+        } else if (
+          /--effort is not supported|conflicts with --effort/i.test(errMsg) &&
+          !this.suppressEffort
+        ) {
+          this.suppressEffort = true;
+          recoveredConfig = true;
+        }
+
+        if (recoveredConfig) {
+          logger.warn("Recovered from Antigravity model/effort selection error", {
+            previousModel: prevModel,
+            model: this.model,
+            effort: this.effort,
+            suppressEffort: this.suppressEffort,
+            error: errMsg,
+          });
+          await this.ensureReadyInternal(expectedConversationId, timeoutMs, forTurn);
+          if (this.model !== prevModel) {
+            this.emit("model_migrated", {
+              previousModel: prevModel,
+              model: this.model,
+              effort: this.effort,
+            });
+          }
+          return;
+        }
+
+        throw err;
+      }
+
+      if (allowAutoHeal && this.conversationId && !/trajectory has expired/i.test(errMsg)) {
         logger.warn(
           "Failed to start/resume agy process with conversation ID; auto-healing by clearing conversation ID and starting fresh",
-          { conversationId: this.conversationId, error: (err as Error).message }
+          { conversationId: this.conversationId, error: errMsg }
         );
         const failedChild = this.child;
         this.conversationId = undefined;

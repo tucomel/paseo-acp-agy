@@ -25,6 +25,12 @@ const QUOTA_CACHE_TTL_MS = 60_000;
 let inflightQuotaPromise: Promise<QuotaReport> | null = null;
 
 const MODEL_CONTEXT_WINDOWS: Record<string, number> = {
+  "gemini-4-neon": 1_048_576,
+  "gemini-4-carbon": 1_048_576,
+  "gemini-4-hydrogen": 1_048_576,
+  "gemini-pro-orchestrator-neon": 1_048_576,
+  "gemini-pro-orchestrator": 1_048_576,
+  "gemini-pro-orchestrator-argon": 1_048_576,
   "gemini-4-argon": 1_048_576,
   "gemini-3.8-flash": 1_048_576,
   "gemini-3.7-flash": 1_048_576,
@@ -41,6 +47,12 @@ const MODEL_PRICING: Record<
   string,
   { inputCostPerM: number; outputCostPerM: number; cachedInputCostPerM: number }
 > = {
+  "gemini-4-neon": { inputCostPerM: 1.25, outputCostPerM: 5.0, cachedInputCostPerM: 0.3125 },
+  "gemini-4-carbon": { inputCostPerM: 0.15, outputCostPerM: 0.6, cachedInputCostPerM: 0.0375 },
+  "gemini-4-hydrogen": { inputCostPerM: 0.5, outputCostPerM: 2.0, cachedInputCostPerM: 0.125 },
+  "gemini-pro-orchestrator-neon": { inputCostPerM: 1.25, outputCostPerM: 5.0, cachedInputCostPerM: 0.3125 },
+  "gemini-pro-orchestrator": { inputCostPerM: 0.5, outputCostPerM: 2.0, cachedInputCostPerM: 0.125 },
+  "gemini-pro-orchestrator-argon": { inputCostPerM: 1.25, outputCostPerM: 5.0, cachedInputCostPerM: 0.3125 },
   "gemini-4-argon": { inputCostPerM: 1.25, outputCostPerM: 5.0, cachedInputCostPerM: 0.3125 },
   "gemini-3.8-flash": { inputCostPerM: 0.1, outputCostPerM: 0.4, cachedInputCostPerM: 0.025 },
   "gemini-3.7-flash": { inputCostPerM: 0.1, outputCostPerM: 0.4, cachedInputCostPerM: 0.025 },
@@ -55,10 +67,13 @@ const MODEL_PRICING: Record<
 
 export function getModelContextWindow(modelId?: string | null): number {
   if (!modelId) return 1_048_576;
-  const clean = modelId.replace(/^antigravity\//i, "").replace(/-(high|medium|low)$/i, "");
+  const clean = modelId.replace(/^antigravity\//i, "").replace(/-(xhigh|max|high|medium|low)$/i, "");
   if (MODEL_CONTEXT_WINDOWS[clean]) return MODEL_CONTEXT_WINDOWS[clean];
   const lower = clean.toLowerCase();
-  if (lower.includes("argon")) return 1_048_576;
+  if (lower.includes("neon") || lower.includes("carbon") || lower.includes("hydrogen") || lower.includes("argon")) {
+    return 1_048_576;
+  }
+  if (lower.includes("orchestrator")) return 1_048_576;
   if (lower.includes("pro")) return 2_097_152;
   if (lower.includes("claude")) return 200_000;
   if (lower.includes("gpt")) return 128_000;
@@ -72,13 +87,17 @@ function estimateCostUsd(
   cachedInputTokens: number
 ): number {
   if (!modelId) return 0;
-  const clean = modelId.replace(/^antigravity\//i, "").replace(/-(high|medium|low)$/i, "");
+  const clean = modelId.replace(/^antigravity\//i, "").replace(/-(xhigh|max|high|medium|low)$/i, "");
   let pricing = MODEL_PRICING[clean] ?? null;
   if (!pricing) {
     const lower = clean.toLowerCase();
-    if (lower.includes("argon")) pricing = MODEL_PRICING["gemini-4-argon"];
-    else if (lower.includes("opus")) pricing = MODEL_PRICING["claude-opus-4-6-thinking"];
-    else if (lower.includes("claude") || lower.includes("sonnet")) pricing = MODEL_PRICING["claude-sonnet-4-6"];
+    if (lower.includes("neon")) pricing = MODEL_PRICING["gemini-4-neon"];
+    else if (lower.includes("carbon")) pricing = MODEL_PRICING["gemini-4-carbon"];
+    else if (lower.includes("hydrogen")) pricing = MODEL_PRICING["gemini-4-hydrogen"];
+    else if (lower.includes("argon")) pricing = MODEL_PRICING["gemini-4-argon"];
+    else if (lower.includes("orchestrator")) pricing = MODEL_PRICING["gemini-pro-orchestrator"];
+    else if (lower.includes("opus")) pricing = MODEL_PRICING["claude-opus-5-5"];
+    else if (lower.includes("claude") || lower.includes("sonnet")) pricing = MODEL_PRICING["claude-sonnet-5-5"];
     else if (lower.includes("pro")) pricing = MODEL_PRICING["gemini-3.1-pro"];
     else if (lower.includes("flash")) pricing = MODEL_PRICING["gemini-3.8-flash"];
     else if (lower.includes("gpt-oss")) pricing = MODEL_PRICING["gpt-oss-120b"];
@@ -587,7 +606,7 @@ export function resolveSessionTelemetry(
 ): SessionTelemetry {
   const sessionId = snapshot?.persistence?.sessionId ?? snapshot?.runtimeInfo?.sessionId ?? null;
   const persisted = loadPersistedAcpSession(sessionId);
-  const model = snapshot?.model ?? persisted?.model ?? "gemini-3.8-flash";
+  const model = snapshot?.model ?? persisted?.model ?? "gemini-4-neon";
   const defaultMax = getModelContextWindow(model);
 
   if (persisted?.usage) {

@@ -59,14 +59,14 @@ describe("ACP Session Lifecycle & Isolation", () => {
       jsonrpc: "2.0",
       id: 1,
       method: "session/new",
-      params: { cwd: "/tmp/workspace-a", model: "gemini-3.7-flash-high" },
+      params: { cwd: "/tmp/workspace-a", model: "gemini-4-carbon-high" },
     });
 
     sendRpc({
       jsonrpc: "2.0",
       id: 2,
       method: "session/new",
-      params: { cwd: "/tmp/workspace-b", model: "claude-sonnet-4-6" },
+      params: { cwd: "/tmp/workspace-b", model: "claude-sonnet-5-5" },
     });
 
     const res1 = await waitForResponse(1);
@@ -80,11 +80,11 @@ describe("ACP Session Lifecycle & Isolation", () => {
     const sessionB = sessionManager.getSession(res2.result.sessionId);
 
     expect(sessionA?.cwd).toBe("/tmp/workspace-a");
-    expect(sessionA?.model).toBe("gemini-3.7-flash");
+    expect(sessionA?.model).toBe("gemini-4-carbon");
     expect(sessionA?.effort).toBe("high");
 
     expect(sessionB?.cwd).toBe("/tmp/workspace-b");
-    expect(sessionB?.model).toBe("claude-sonnet-4-6");
+    expect(sessionB?.model).toBe("claude-sonnet-5-5");
     expect(sessionB?.effort).toBe("high");
   }, 30000);
 
@@ -102,7 +102,7 @@ describe("ACP Session Lifecycle & Isolation", () => {
       jsonrpc: "2.0",
       id: 4,
       method: "session/set_model",
-      params: { sessionId: session.id, modelId: "gemini-3.7-flash" },
+      params: { sessionId: session.id, modelId: "gemini-4-carbon" },
     });
 
     sendRpc({
@@ -121,11 +121,11 @@ describe("ACP Session Lifecycle & Isolation", () => {
     expect(res5).toBeDefined();
 
     expect(session.mode).toBe("plan");
-    expect(session.model).toBe("gemini-3.7-flash");
+    expect(session.model).toBe("gemini-4-carbon");
     expect(session.effort).toBe("low");
 
     expect(session.process.currentMode).toBe("plan");
-    expect(session.process.currentModel).toBe("gemini-3.7-flash");
+    expect(session.process.currentModel).toBe("gemini-4-carbon");
     expect(session.process.currentEffort).toBe("low");
 
     expect(res5.result.configOptions).toBeDefined();
@@ -170,12 +170,12 @@ describe("ACP Session Lifecycle & Isolation", () => {
       jsonrpc: "2.0",
       id: 7,
       method: "session/set_model",
-      params: { sessionId: session.id, modelId: "claude-sonnet-4-6" },
+      params: { sessionId: session.id, modelId: "claude-sonnet-5-5" },
     });
 
     const res7 = await waitForResponse(7);
     expect(res7.result.configOptions).toBeDefined();
-    expect(session.model).toBe("claude-sonnet-4-6");
+    expect(session.model).toBe("claude-sonnet-5-5");
     // While turn is active, contextWindowMaxTokens stays on executing model (2M) and no usage_update clobbers it
     expect(session.usage.contextWindowMaxTokens).toBe(2_097_152);
     expect(session.usage.contextWindowUsedTokens).toBe(500_000);

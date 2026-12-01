@@ -198,7 +198,7 @@ describe("ACP Session History Replay, Listing & Auto-Healing", () => {
   it("forks session copying configuration and title suffix", async () => {
     const parent = sessionManager.createSession({
       cwd: "/workspace/fork-test",
-      model: "claude-sonnet-4-6",
+      model: "claude-sonnet-5-5",
       effort: "medium",
       mode: "code",
     });
@@ -218,7 +218,7 @@ describe("ACP Session History Replay, Listing & Auto-Healing", () => {
     const forked = sessionManager.getSession(res.result.sessionId);
     expect(forked).toBeDefined();
     expect(forked?.title).toBe("Base Feature (fork)");
-    expect(forked?.model).toBe("claude-sonnet-4-6");
+    expect(forked?.model).toBe("claude-sonnet-5-5");
     expect(forked?.effort).toBe("medium");
     expect(forked?.mode).toBe("code");
   }, 30000);

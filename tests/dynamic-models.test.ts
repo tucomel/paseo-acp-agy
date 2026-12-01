@@ -4,6 +4,8 @@ import {
   FALLBACK_MODELS,
   getEffectiveEffortForModel,
   buildConfigOptionsForModel,
+  resolveCompatibleModel,
+  ALL_THINKING_LEVELS,
 } from "../src/protocol.js";
 
 describe("Dynamic Model & Effort Discovery", () => {
@@ -75,5 +77,55 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
     expect(g37Options.length).toBe(1);
     expect(g37Options[0].options.map((o) => o.value)).toEqual(["high", "medium", "low"]);
     expect(g37Options[0].currentValue).toBe("medium");
+  });
+
+  it("parses xhigh effort variants and orchestrator models without effort flags", () => {
+    const v1521Output = `Fetching available models...
+gemini-4-neon-high             Gemini 4 Neon (High)
+gemini-4-neon-xhigh            Gemini 4 Neon (XHigh)
+gemini-4-neon-medium           Gemini 4 Neon (Medium)
+gemini-4-neon-low              Gemini 4 Neon (Low)
+gemini-4-carbon-medium         Gemini 4 Carbon (Medium)
+gemini-4-carbon-high           Gemini 4 Carbon (High)
+gemini-4-carbon-low            Gemini 4 Carbon (Low)
+gemini-4-hydrogen-high         Gemini 4 Hydrogen (High)
+gemini-4-hydrogen-xhigh        Gemini 4 Hydrogen (XHigh)
+gemini-4-hydrogen-medium       Gemini 4 Hydrogen (Medium)
+gemini-4-hydrogen-low          Gemini 4 Hydrogen (Low)
+gemini-pro-orchestrator-neon   Orchestrator (Neon)
+gemini-pro-orchestrator        Orchestrator (Carbon)
+gemini-pro-orchestrator-argon  Orchestrator (Argon)
+claude-opus-5-5-low            Claude Opus 5.5 (Low)
+claude-opus-5-5-medium         Claude Opus 5.5 (Medium)
+claude-opus-5-5-high           Claude Opus 5.5 (High)
+claude-sonnet-5-5-low          Claude Sonnet 5.5 (Low)
+claude-sonnet-5-5-medium       Claude Sonnet 5.5 (Medium)
+claude-sonnet-5-5-high         Claude Sonnet 5.5 (High)
+`;
+    const models = parseAgyModelsOutput(v1521Output);
+    expect(models.length).toBe(8);
+
+    const neon = models.find((m) => m.modelId === "gemini-4-neon");
+    expect(neon?.supportedEfforts).toEqual(["high", "xhigh", "medium", "low"]);
+    expect(getEffectiveEffortForModel("gemini-4-neon", "xhigh", models)).toBe("xhigh");
+    expect(ALL_THINKING_LEVELS["xhigh"]?.name).toBe("XHigh");
+
+    const orch = models.find((m) => m.modelId === "gemini-pro-orchestrator-argon");
+    expect(orch).toBeDefined();
+    expect(orch?.supportedEfforts).toEqual([]);
+    expect(getEffectiveEffortForModel("gemini-pro-orchestrator-argon", "high", models)).toBeUndefined();
+    expect(buildConfigOptionsForModel("gemini-pro-orchestrator-argon", "high", models)).toEqual([]);
+
+    // Retired model migration resolves gemini-4-argon and gemini-3.8-flash to active live models
+    const argonResolved = resolveCompatibleModel("gemini-4-argon", models);
+    expect(argonResolved.migratedFrom).toBe("gemini-4-argon");
+    expect(argonResolved.model?.modelId).toBe("gemini-4-neon");
+
+    const flashResolved = resolveCompatibleModel("gemini-3.8-flash", models);
+    expect(flashResolved.migratedFrom).toBe("gemini-3.8-flash");
+    expect(flashResolved.model?.modelId).toBe("gemini-4-carbon");
+
+    // Unknown non-retired models stay null
+    expect(resolveCompatibleModel("nonexistent-model", models).model).toBeNull();
   });
 });
